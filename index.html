@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Expenses</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header>
+      <div>
+        <h1>Daily Expenses</h1>
+        <p class="subtitle">Add, update, and track your daily spending</p>
+      </div>
+      <button id="reset-btn" type="button" class="ghost">Reset Data</button>
+    </header>
+
+    <section class="card">
+      <h2 id="form-title">Add expense</h2>
+      <form id="expense-form">
+        <input type="hidden" id="expense-id">
+        <div class="field-row">
+          <label>
+            Description
+            <input id="description" name="description" type="text" placeholder="Coffee" required>
+          </label>
+          <label>
+            Category
+            <input id="category" name="category" type="text" placeholder="Food" required>
+          </label>
+        </div>
+        <div class="field-row">
+          <label>
+            Amount
+            <input id="amount" name="amount" type="number" step="0.01" min="0" placeholder="5.25" required>
+          </label>
+          <label>
+            Date
+            <input id="date" name="date" type="date" required>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="submit-btn" type="submit">Save</button>
+          <button id="cancel-edit" type="button" class="ghost hidden">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="table-header">
+        <h2>Expenses</h2>
+        <div class="summary">
+          <span>Total: </span><strong id="total-amount">$0.00</strong>
+        </div>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Description</th>
+              <th>Category</th>
+              <th>Amount</th>
+              <th>Date</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="expense-table-body">
+            <tr class="empty-row">
+              <td colspan="5">No expenses yet. Add your first one above.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const API_BASE = "/api/expenses";
+    const form = document.getElementById("expense-form");
+    const expenseIdInput = document.getElementById("expense-id");
+    const descriptionInput = document.getElementById("description");
+    const categoryInput = document.getElementById("category");
+    const amountInput = document.getElementById("amount");
+    const dateInput = document.getElementById("date");
+    const cancelEditBtn = document.getElementById("cancel-edit");
+    const submitBtn = document.getElementById("submit-btn");
+    const formTitle = document.getElementById("form-title");
+    const tableBody = document.getElementById("expense-table-body");
+    const totalAmountEl = document.getElementById("total-amount");
+    const resetBtn = document.getElementById("reset-btn");
+
+    async function request(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      if (!res.ok) {
+        const message = await res.text();
+        throw new Error(message || "Request failed");
+      }
+      if (res.status === 204) return null;
+      return res.json();
+    }
+
+    function resetForm() {
+      expenseIdInput.value = "";
+      form.reset();
+      formTitle.textContent = "Add expense";
+      submitBtn.textContent = "Save";
+      cancelEditBtn.classList.add("hidden");
+      if (!dateInput.value) {
+        dateInput.value = new Date().toISOString().slice(0, 10);
+      }
+    }
+
+    function startEdit(expense) {
+      expenseIdInput.value = expense._id;
+      descriptionInput.value = expense.description;
+      categoryInput.value = expense.category;
+      amountInput.value = expense.amount;
+      dateInput.value = expense.date;
+      formTitle.textContent = "Update expense";
+      submitBtn.textContent = "Update";
+      cancelEditBtn.classList.remove("hidden");
+    }
+
+    function render(expenses) {
+      tableBody.innerHTML = "";
+      if (!expenses.length) {
+        const row = document.createElement("tr");
+        row.className = "empty-row";
+        row.innerHTML = '<td colspan="5">No expenses yet. Add your first one above.</td>';
+        tableBody.appendChild(row);
+      } else {
+        expenses.forEach((expense) => {
+          const row = document.createElement("tr");
+          row.innerHTML = `
+            <td>${expense.description}</td>
+            <td>${expense.category}</td>
+            <td>$${Number(expense.amount).toFixed(2)}</td>
+            <td>${expense.date}</td>
+            <td class="actions-cell">
+              <button type="button" data-id="${expense._id}" class="ghost edit">Edit</button>
+              <button type="button" data-id="${expense._id}" class="ghost danger delete">Delete</button>
+            </td>
+          `;
+          tableBody.appendChild(row);
+        });
+      }
+
+      const total = expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      totalAmountEl.textContent = `$${total.toFixed(2)}`;
+    }
+
+    async function loadAndRender() {
+      try {
+        const expenses = await request(API_BASE);
+        render(expenses);
+      } catch (err) {
+        alert(err.message || "Failed to load expenses");
+      }
+    }
+
+    async function handleSubmit(event) {
+      event.preventDefault();
+      const id = expenseIdInput.value;
+      const payload = {
+        description: descriptionInput.value.trim(),
+        category: categoryInput.value.trim(),
+        amount: parseFloat(amountInput.value || "0"),
+        date: dateInput.value || new Date().toISOString().slice(0, 10),
+      };
+
+      try {
+        if (id) {
+          await request(`${API_BASE}/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+        } else {
+          await request(API_BASE, { method: "POST", body: JSON.stringify(payload) });
+        }
+        resetForm();
+        await loadAndRender();
+      } catch (err) {
+        alert(err.message || "Failed to save expense");
+      }
+    }
+
+    async function handleTableClick(event) {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const id = target.getAttribute("data-id");
+      if (!id) return;
+
+      if (target.classList.contains("edit")) {
+        try {
+          const expenses = await request(API_BASE);
+          const expense = expenses.find((item) => item._id === id);
+          if (expense) startEdit(expense);
+        } catch (err) {
+          alert(err.message || "Failed to load expense");
+        }
+        return;
+      }
+
+      if (target.classList.contains("delete")) {
+        const confirmed = confirm("Delete this expense?");
+        if (!confirmed) return;
+        try {
+          await request(`${API_BASE}/${id}`, { method: "DELETE" });
+          if (expenseIdInput.value === id) resetForm();
+          await loadAndRender();
+        } catch (err) {
+          alert(err.message || "Failed to delete expense");
+        }
+      }
+    }
+
+    async function handleReset() {
+      const confirmed = confirm("Clear all stored expenses?");
+      if (!confirmed) return;
+      try {
+        await request(API_BASE, { method: "DELETE" });
+        resetForm();
+        await loadAndRender();
+      } catch (err) {
+        alert(err.message || "Failed to reset expenses");
+      }
+    }
+
+    function init() {
+      form.addEventListener("submit", handleSubmit);
+      cancelEditBtn.addEventListener("click", resetForm);
+      tableBody.addEventListener("click", handleTableClick);
+      resetBtn.addEventListener("click", handleReset);
+      resetForm();
+      loadAndRender();
+    }
+
+    document.addEventListener("DOMContentLoaded", init);
+  </script>
+</body>
+</html>
+
